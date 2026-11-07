@@ -52,17 +52,10 @@
             android:resizeableActivity="true"
             android:resumeWhilePausing="true"
             android:taskAffinity=""
-            android:exported="true"
+            android:exported="false"
             android:enabled="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <action android:name="android.intent.action.SHOW_WORK_APPS" />
-                <action android:name="android.intent.action.ALL_APPS" />
-                <category android:name="android.intent.category.HOME" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.MONKEY"/>
-                <category android:name="android.intent.category.LAUNCHER_APP" />
-            </intent-filter>
+            <!-- Isoline: no HOME intent filter here. The home screen is Cockpit
+                 (vendor/isoline/apps/Cockpit), merged into this APK. -->
             <meta-data
                 android:name="com.android.launcher3.grid.control"
                 android:value="${packageName}.grid_control" />

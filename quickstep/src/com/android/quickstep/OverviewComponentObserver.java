@@ -22,7 +22,6 @@ import static android.content.Intent.ACTION_PACKAGE_REMOVED;
 import static android.view.Display.DEFAULT_DISPLAY;
 
 import static com.android.launcher3.GestureNavContract.EXTRA_GESTURE_CONTRACT;
-import static com.android.launcher3.config.FeatureFlags.SEPARATE_RECENTS_ACTIVITY;
 import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 import static com.android.launcher3.util.SimpleBroadcastReceiver.actionsFilter;
 import static com.android.launcher3.util.SimpleBroadcastReceiver.packageFilter;
@@ -220,11 +219,12 @@ public final class OverviewComponentObserver {
             mDefaultDisplayContainerInterface.onAssistantVisibilityChanged(0.f);
         }
 
-        if (SEPARATE_RECENTS_ACTIVITY.get()) {
-            mIsDefaultHome = false;
-            if (defaultHome == null) {
-                defaultHome = mMyPrimaryHomeIntent.getComponent();
-            }
+        // Isoline: the HOME activity of this APK is Cockpit, not QuickstepLauncher, so the Overview
+        // integrated in Launcher cannot be used. Always take the path meant for a third-party
+        // launcher, with Overview in RecentsActivity.
+        mIsDefaultHome = false;
+        if (defaultHome == null) {
+            defaultHome = mMyPrimaryHomeIntent.getComponent();
         }
 
         // TODO(b/258022658): Remove temporary logging.
