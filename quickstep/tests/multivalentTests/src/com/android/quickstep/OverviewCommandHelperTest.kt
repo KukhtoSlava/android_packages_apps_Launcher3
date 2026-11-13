@@ -21,6 +21,7 @@ import android.animation.AnimatorSet
 import android.content.Intent
 import android.platform.test.flag.junit.SetFlagsRule
 import android.view.Display.DEFAULT_DISPLAY
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.annotation.UiThreadTest
 import androidx.test.filters.SmallTest
 import com.android.app.displaylib.DisplayRepository
@@ -139,6 +140,7 @@ class OverviewCommandHelperTest {
         sut =
             spy(
                 OverviewCommandHelper(
+                    context = ApplicationProvider.getApplicationContext(),
                     touchInteractionHandler = { mTouchInteractionHandler },
                     overviewComponentObserver = overviewComponentObserver,
                     dispatcherProvider = TestDispatcherProvider(dispatcher),
