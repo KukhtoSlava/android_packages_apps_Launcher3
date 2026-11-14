@@ -396,7 +396,16 @@ public class TaskbarActivityContext extends BaseTaskbarContext {
 
         mDragLayer.setOnApplyWindowInsetsListener((v, insets) -> {
             DisplayCutout cutout = insets.getDisplayCutout();
-            if (cutout == null || !isPhoneMode()) return insets;
+            if (cutout == null || !isPhoneMode()) {
+                // Isoline: clear what an earlier dispatch set. While the taskbar window is
+                // recreated across a rotation (car mode: uiMode change, overlay, forced
+                // landscape) it can get one dispatch with the bar's old frame in the new
+                // rotation, where the camera cutout overlaps it (left 123 px); the next
+                // dispatches have no cutout, and returning here kept the 123 px padding:
+                // the buttons sat past the edge of the 135 px vertical bar, invisible.
+                v.setPadding(0, 0, 0, 0);
+                return insets;
+            }
             v.setPadding(
                     cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(),
                     cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());
