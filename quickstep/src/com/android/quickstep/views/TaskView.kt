@@ -112,6 +112,9 @@ import com.android.systemui.shared.system.ActivityManagerWrapper
 import com.android.systemui.shared.system.InteractionJankMonitorWrapper
 import com.android.wm.shell.shared.split.SplitScreenConstants
 import javax.inject.Inject
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -739,7 +742,74 @@ constructor(
         }
     }
 
+    /**
+     * Isoline: the Ubuntu Touch app spread (Lomiri qml/Stage/Spread), set by
+     * RecentsView.updateSpreadTilt for the phone carousel. Every card turns
+     * [SPREAD_TILT_DEG] around its vertical axis, right edge away from the viewer,
+     * with a short camera for a strong perspective. Cards close up: one page of
+     * scrolling moves a card by [SPREAD_SPACING] of a page, and past
+     * [SPREAD_STACK_PAGES] pages they pile up into a stack. Newer cards (to the
+     * right) lie on top of older ones, as in Lomiri, so the current app is in front.
+     * The whole spread sits [SPREAD_SHIFT] of a card width right of center and
+     * shrinks to [SPREAD_SCALE].
+     *
+     * @param pageOffset where the card would be without the spread, in pages from
+     *     the center of the screen (negative = left)
+     * @param pageStep one page in pixels
+     * @param amount 0 = flat carousel, 1 = full spread (the live tile card stays at
+     *     0 and is eased in when the live tile ends)
+     */
+    fun setSpreadPosition(pageOffset: Float, pageStep: Float, amount: Float) {
+        if (
+            spreadPageOffset == pageOffset && spreadPageStep == pageStep && spreadAmount == amount
+        ) {
+            return
+        }
+        spreadPageOffset = pageOffset
+        spreadPageStep = pageStep
+        spreadAmount = amount
+        applySpread()
+    }
+
+    /** The part of translationX that comes from the spread (RecentsView takes it out). */
+    var spreadTranslationX = 0f
+        private set
+
+    private var spreadPageOffset = 0f
+    private var spreadPageStep = 0f
+    private var spreadAmount = 0f
+    private var spreadScale = 1f
+    private var spreadTranslationZ = 0f
+
+    private fun applySpread() {
+        // Fades out as the card goes full screen (launch, quick switch).
+        val amount = spreadAmount * (1f - fullscreenProgress)
+        val pages = abs(spreadPageOffset)
+        val visualPages =
+            min(pages, SPREAD_STACK_PAGES) * SPREAD_SPACING +
+                max(pages - SPREAD_STACK_PAGES, 0f) * SPREAD_STACK_SPACING
+        val visualOffset = if (spreadPageOffset < 0f) -visualPages else visualPages
+        spreadTranslationX =
+            ((visualOffset - spreadPageOffset) * spreadPageStep + SPREAD_SHIFT * width) * amount
+        spreadScale = 1f - (1f - SPREAD_SCALE) * amount
+        spreadTranslationZ = spreadPageOffset * SPREAD_Z_STEP_PX * amount
+        applyTranslationX()
+        applyScale()
+        translationZ = spreadTranslationZ
+        cameraDistance = SPREAD_CAMERA_DISTANCE_DP * resources.displayMetrics.density
+        // Positive rotationY moves the right edge away (checked on device).
+        rotationY = SPREAD_TILT_DEG * amount
+    }
+
     override fun onRecycle() {
+        spreadPageOffset = 0f
+        spreadPageStep = 0f
+        spreadAmount = 0f
+        spreadTranslationX = 0f
+        spreadScale = 1f
+        spreadTranslationZ = 0f
+        rotationY = 0f
+        translationZ = 0f
         isBeingDraggedForDismissal = false
         isBeingDismissed = false
         resetPersistentViewTransforms()
@@ -1305,6 +1375,8 @@ constructor(
 
     /** Launch of the current task (both live and inactive tasks) with an animation. */
     fun launchWithAnimation(): RunnableList? {
+        // Isoline: this launch finishes the recents animation itself.
+        recentsView?.cancelSpreadLiveTileEnd()
         Log.d(
             TAG,
             "${taskIds.contentToString()} - launchWithAnimation - initiating launch, " +
@@ -1482,6 +1554,8 @@ constructor(
         isQuickSwitch: Boolean = false,
         callback: (launched: Boolean) -> Unit,
     ) {
+        // Isoline: this launch finishes the recents animation itself.
+        recentsView?.cancelSpreadLiveTileEnd()
         val callbackWithLogging = { launchSuccess: Boolean ->
             Log.d(TAG, "launchWithoutAnimation - callback: launchSuccess: $launchSuccess")
             callback(launchSuccess)
@@ -1775,6 +1849,7 @@ constructor(
     private fun applyScale() {
         val scale =
             persistentScale *
+                spreadScale *
                 dismissScale *
                 animateToIconScale *
                 Utilities.mapRange(modalness, 1f, modalScale)
@@ -1791,7 +1866,10 @@ constructor(
                 splitSelectTranslationX +
                 gridEndTranslationX +
                 persistentTranslationX +
-                animateToIconTranslationX
+                animateToIconTranslationX +
+                spreadTranslationX
+        // Isoline: the spread compresses where cards are, so it has to follow moves too.
+        recentsView?.onTaskViewTranslationChanged()
     }
 
     private fun applyTranslationY() {
@@ -1811,6 +1889,7 @@ constructor(
     }
 
     protected open fun onFullscreenProgressChanged(fullscreenProgress: Float) {
+        applySpread()
         taskContainers.forEach { it.overlay.setFullscreenProgress(fullscreenProgress) }
         updateSettledProgressFullscreen(fullscreenProgress)
         updateFullscreenParams()
@@ -1877,7 +1956,7 @@ constructor(
             splitSelectTranslationY = 0f
         }
         dismissScale = 1f
-        translationZ = 0f
+        translationZ = spreadTranslationZ
         setIconVisibleForGesture(true)
         settledProgressDismiss = 1f
         setColorTint(0f, 0)
@@ -1913,6 +1992,18 @@ constructor(
 
     companion object {
         private const val TAG = "TaskView"
+
+        // Isoline spread (setSpreadPosition). Lomiri turns phone cards about 30-40
+        // degrees; its stack and spacing are scaled to Overview's page step here.
+        private const val SPREAD_TILT_DEG = 30f
+        private const val SPREAD_CAMERA_DISTANCE_DP = 3200f
+        private const val SPREAD_SPACING = 0.45f
+        private const val SPREAD_STACK_PAGES = 3f
+        private const val SPREAD_STACK_SPACING = 0.04f
+        private const val SPREAD_SHIFT = 0.15f
+        private const val SPREAD_SCALE = 0.9f
+        // Only orders the cards; small enough to cast no visible shadow.
+        private const val SPREAD_Z_STEP_PX = 0.5f
 
         private enum class Alpha {
             Stable,

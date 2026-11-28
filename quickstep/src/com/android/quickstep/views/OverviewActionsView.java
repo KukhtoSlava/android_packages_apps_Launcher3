@@ -91,7 +91,8 @@ public class OverviewActionsView<T extends OverlayUICallbacks> extends FrameLayo
             HIDDEN_SPLIT_SCREEN,
             HIDDEN_SPLIT_SELECT_ACTIVE,
             HIDDEN_ACTIONS_IN_MENU,
-            HIDDEN_DESKTOP
+            HIDDEN_DESKTOP,
+            HIDDEN_ISOLINE
     })
     @Retention(RetentionPolicy.SOURCE)
     public @interface ActionsHiddenFlags { }
@@ -103,6 +104,8 @@ public class OverviewActionsView<T extends OverlayUICallbacks> extends FrameLayo
     public static final int HIDDEN_SPLIT_SELECT_ACTIVE = 1 << 4;
     public static final int HIDDEN_ACTIONS_IN_MENU = 1 << 5;
     public static final int HIDDEN_DESKTOP = 1 << 6;
+    // Isoline: the Ubuntu style Overview has no action bar (Screenshot, Select).
+    public static final int HIDDEN_ISOLINE = 1 << 7;
 
     @IntDef(flag = true, value = {
             DISABLED_SCROLLING,
@@ -213,6 +216,8 @@ public class OverviewActionsView<T extends OverlayUICallbacks> extends FrameLayo
         screenshotButton.setOnClickListener(this);
         mSplitButton = findViewById(R.id.action_split);
         mSplitButton.setOnClickListener(this);
+        // Never cleared, so the bar stays at alpha 0 and INVISIBLE (setUpdateVisibility).
+        updateHiddenFlags(HIDDEN_ISOLINE, true);
         mSaveAppPairButton.setOnClickListener(this);
     }
 

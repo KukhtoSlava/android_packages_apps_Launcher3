@@ -519,6 +519,19 @@ public abstract class RecentsView<
     @Nullable
     protected Float mLastComputedTaskEndPushOutDistance = null;
     protected boolean mEnableDrawingLiveTile = false;
+    // Isoline spread: the former live tile card easing in (easeIntoSpread).
+    private static final int SPREAD_EASE_IN_MS = 300;
+    @Nullable
+    private TaskView mSpreadEasingTaskView;
+    private float mSpreadEasingAmount = 1f;
+    @Nullable
+    private ValueAnimator mSpreadEasingAnimator;
+    private boolean mUpdatingSpread;
+    // Isoline: ending the live tile after the gesture (onGestureAnimationEnd).
+    private boolean mSpreadEndingLiveTile;
+    private boolean mSpreadLiveTileEndPending;
+    private boolean mSpreadSwallowingTouch;
+    private boolean mSpreadTouchInProgress;
     protected final Rect mTempRect = new Rect();
     protected final RectF mTempRectF = new RectF();
     private final PointF mTempPointF = new PointF();
@@ -2386,9 +2399,152 @@ public abstract class RecentsView<
         }
         int scroll = getPagedOrientationHandler().getPrimaryScroll(this);
         mClearAllButton.onRecentsViewScroll(scroll, mOverviewGridEnabled);
+        updateSpreadTilt();
 
         // Clear all button alpha was set by the previous line.
         mActionsView.getIndexScrollAlpha().updateValue(1 - mClearAllButton.getScrollAlpha());
+    }
+
+    /**
+     * Isoline: lays the cards out as the Ubuntu Touch spread (TaskView.setSpreadPosition)
+     * from where each one would be in the plain carousel, in pages from the center of
+     * the screen. Only the horizontal phone carousel: the grid and the sideways layouts
+     * used when Overview is rotated relative to the launcher stay flat. So does the card
+     * under a live tile: the app's own surface (TaskViewSimulator) can only be drawn
+     * flat. Once the live tile ends, that card eases into the spread
+     * ({@link #easeIntoSpread}).
+     */
+    private void updateSpreadTilt() {
+        // setSpreadPosition changes translationX, which calls back here
+        // (onTaskViewTranslationChanged).
+        if (mUpdatingSpread) {
+            return;
+        }
+        mUpdatingSpread = true;
+        try {
+            updateSpreadTiltInternal();
+        } finally {
+            mUpdatingSpread = false;
+        }
+    }
+
+    /**
+     * Isoline: a card moved (dismiss reflow, split, quick switch springs). Lay the spread
+     * out again right away, so the move is compressed like the cards' places are.
+     */
+    public void onTaskViewTranslationChanged() {
+        updateSpreadTilt();
+    }
+
+    /**
+     * Isoline: ends the live tile for the spread (see onGestureAnimationEnd). Touches are
+     * swallowed until the finish completes: a tap on the running card in between would ask
+     * to finish into the app, and the controller keeps the first finish target (home), so
+     * the app would not open. Not while a touch is in progress, and not once a task launch
+     * has started ({@link #cancelSpreadLiveTileEnd}): the launch finishes the recents
+     * animation itself.
+     */
+    private void maybeEndLiveTileForSpread() {
+        // mPendingAnimation: a dismiss, swipe-down launch or split animation that may
+        // finish the recents animation too; if it settles back in Overview instead, the
+        // next gesture end tries again.
+        if (!mSpreadLiveTileEndPending || mSpreadTouchInProgress || mPendingAnimation != null) {
+            return;
+        }
+        mSpreadLiveTileEndPending = false;
+        if (!mEnableDrawingLiveTile || mRecentsAnimationController == null) {
+            return;
+        }
+        mSpreadEndingLiveTile = true;
+        switchToScreenshot(() -> finishRecentsAnimation(
+                true /* toHome */, false /* shouldPip */,
+                () -> mSpreadEndingLiveTile = false));
+    }
+
+    /**
+     * Isoline: a task launch has started (TaskView.launchWithAnimation /
+     * launchWithoutAnimation). It finishes the recents animation into the app itself, so
+     * the pending spread shutdown, which would finish it to home, is dropped.
+     */
+    public void cancelSpreadLiveTileEnd() {
+        mSpreadLiveTileEndPending = false;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        // Isoline: see maybeEndLiveTileForSpread.
+        int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            mSpreadSwallowingTouch = mSpreadEndingLiveTile;
+        }
+        boolean gestureEnds = action == MotionEvent.ACTION_UP
+                || action == MotionEvent.ACTION_CANCEL;
+        mSpreadTouchInProgress = !gestureEnds;
+        if (mSpreadSwallowingTouch) {
+            if (gestureEnds) {
+                mSpreadSwallowingTouch = false;
+            }
+            return true;
+        }
+        boolean handled = super.dispatchTouchEvent(ev);
+        if (gestureEnds && mSpreadLiveTileEndPending) {
+            // After the click that this gesture may have fired has started its launch.
+            post(this::maybeEndLiveTileForSpread);
+        }
+        return handled;
+    }
+
+    private void updateSpreadTiltInternal() {
+        boolean spread = !mOverviewGridEnabled
+                && getPagedOrientationHandler().isLayoutNaturalToLauncher();
+        TaskView liveTile = mEnableDrawingLiveTile && mRecentsAnimationController != null
+                ? getRunningTaskView() : null;
+        float center = getScrollX() + getWidth() / 2f;
+        for (TaskView taskView : getTaskViews()) {
+            int width = taskView.getWidth();
+            if (!spread || width == 0) {
+                taskView.setSpreadPosition(0f, 0f, 0f);
+                continue;
+            }
+            float step = width + mPageSpacing;
+            float taskCenter = taskView.getLeft()
+                    + taskView.getTranslationX() - taskView.getSpreadTranslationX()
+                    + width / 2f;
+            float amount = taskView == liveTile ? 0f
+                    : taskView == mSpreadEasingTaskView ? mSpreadEasingAmount : 1f;
+            taskView.setSpreadPosition((taskCenter - center) / step, step, amount);
+        }
+    }
+
+    /** Isoline: animates the former live tile card from flat into the spread. */
+    private void easeIntoSpread(@Nullable TaskView taskView) {
+        if (mSpreadEasingAnimator != null) {
+            // Its end listener clears the fields below, so cancel first.
+            mSpreadEasingAnimator.cancel();
+        }
+        if (taskView == null) {
+            return;
+        }
+        mSpreadEasingTaskView = taskView;
+        mSpreadEasingAmount = 0f;
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(SPREAD_EASE_IN_MS);
+        animator.addUpdateListener(a -> {
+            mSpreadEasingAmount = (float) a.getAnimatedValue();
+            updateSpreadTilt();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                mSpreadEasingAnimator = null;
+                mSpreadEasingTaskView = null;
+                mSpreadEasingAmount = 1f;
+                updateSpreadTilt();
+            }
+        });
+        mSpreadEasingAnimator = animator;
+        animator.start();
+        updateSpreadTilt();
     }
 
     @Override
@@ -2523,6 +2679,8 @@ public abstract class RecentsView<
             cleanupRemoteTargets();
         }
         setEnableDrawingLiveTile(false);
+        mSpreadEndingLiveTile = false;
+        mSpreadLiveTileEndPending = false;
         mBlurUtils.setDrawLiveTileBelowRecents(false);
         mClearAllButton.setSplitSelectionActive(false);
 
@@ -2783,6 +2941,16 @@ public abstract class RecentsView<
             }
         } else {
             setCurrentTask(-1);
+        }
+
+        // Isoline: end the live tile once Overview has settled, so the current app's card
+        // can join the 3D spread (a task surface cannot be drawn in perspective). The same
+        // steps as TaskAnimationManager.endLiveTile(); the card then eases in from
+        // onRecentsAnimationComplete().
+        // If a touch is in progress, it waits until that gesture ends (dispatchTouchEvent).
+        if (mEnableDrawingLiveTile && !showAsGrid()) {
+            mSpreadLiveTileEndPending = true;
+            post(this::maybeEndLiveTileForSpread);
         }
 
         mCurrentGestureEndTarget = null;
@@ -4906,6 +5074,9 @@ public abstract class RecentsView<
 
     public void setEnableDrawingLiveTile(boolean enableDrawingLiveTile) {
         mEnableDrawingLiveTile = enableDrawingLiveTile;
+        // Isoline: the card under the live tile stays flat only while it is live.
+        // Not updateCurveProperties(): it needs mActionsView, which may not be set yet.
+        updateSpreadTilt();
     }
 
     public boolean getEnableDrawingLiveTile() {
@@ -5067,6 +5238,12 @@ public abstract class RecentsView<
         // At this point, the recents animation is not running and if the animation was canceled
         // by a display rotation then reset this state to show the screenshot
         setRunningTaskViewShowScreenshot(true);
+        // Isoline: the live tile is over, bring its card into the spread.
+        mSpreadEndingLiveTile = false;
+        mSpreadLiveTileEndPending = false;
+        if (mEnableDrawingLiveTile) {
+            easeIntoSpread(getRunningTaskView());
+        }
         // After we finish the recents animation, the current task id should be correctly
         // reset so that when the task is launched from Overview later, it goes through the
         // flow of starting a new task instead of finishing recents animation to app. A
