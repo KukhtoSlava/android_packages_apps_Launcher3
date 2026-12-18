@@ -36,6 +36,7 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.util.Log;
 import android.util.SparseIntArray;
@@ -50,6 +51,7 @@ import com.android.launcher3.R;
 import com.android.launcher3.dagger.ApplicationContext;
 import com.android.launcher3.dagger.LauncherAppComponent;
 import com.android.launcher3.dagger.LauncherAppSingleton;
+import com.android.launcher3.uioverrides.QuickstepLauncher;
 import com.android.launcher3.util.DaggerSingletonObject;
 import com.android.launcher3.util.DaggerSingletonTracker;
 import com.android.launcher3.util.SimpleBroadcastReceiver;
@@ -124,6 +126,11 @@ public final class OverviewComponentObserver {
         mMyPrimaryHomeIntent = new Intent(mCurrentPrimaryHomeIntent).setPackage(
                 context.getPackageName());
         ResolveInfo info = context.getPackageManager().resolveActivity(mMyPrimaryHomeIntent, 0);
+        if (info == null) {
+            // Isoline: QuickstepLauncher has no HOME filter, so resolve it by its explicit name.
+            info = context.getPackageManager().resolveActivity(new Intent(mMyPrimaryHomeIntent)
+                    .setComponent(new ComponentName(context, QuickstepLauncher.class)), 0);
+        }
         ComponentName myHomeComponent =
                 new ComponentName(context.getPackageName(), info.activityInfo.name);
         mMyPrimaryHomeIntent.setComponent(myHomeComponent);
@@ -219,9 +226,9 @@ public final class OverviewComponentObserver {
             mDefaultDisplayContainerInterface.onAssistantVisibilityChanged(0.f);
         }
 
-        // Isoline: the HOME activity of this APK is Cockpit, not QuickstepLauncher, so the Overview
-        // integrated in Launcher cannot be used. Always take the path meant for a third-party
-        // launcher, with Overview in RecentsActivity.
+        // Isoline: the home screen is a separate app (IsolineLauncher) and QuickstepLauncher has no
+        // HOME filter, so the Overview integrated in Launcher cannot be used. Always take the path
+        // meant for a third-party launcher, with Overview in RecentsActivity.
         mIsDefaultHome = false;
         if (defaultHome == null) {
             defaultHome = mMyPrimaryHomeIntent.getComponent();
@@ -344,10 +351,34 @@ public final class OverviewComponentObserver {
      */
     public Intent getHomeIntent(int displayId) {
         if (displayId == DEFAULT_DISPLAY) {
-            return mCurrentPrimaryHomeIntent;
+            Intent carHome = getCarHomeIntent();
+            return carHome != null ? carHome : mCurrentPrimaryHomeIntent;
         } else {
             return getSecondaryHomeIntent();
         }
+    }
+
+    /**
+     * Isoline: in car mode the Home gesture leads to the car dock app, as the Home key does in
+     * PhoneWindowManager#createHomeDockIntent. Null when car mode is off or there is no such app.
+     */
+    @Nullable
+    private Intent getCarHomeIntent() {
+        int uiMode = mContext.getResources().getConfiguration().uiMode;
+        if ((uiMode & Configuration.UI_MODE_TYPE_MASK) != Configuration.UI_MODE_TYPE_CAR) {
+            return null;
+        }
+        Intent intent = new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_CAR_DOCK)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        ResolveInfo info = mContext.getPackageManager().resolveActivity(intent,
+                PackageManager.MATCH_DEFAULT_ONLY | PackageManager.GET_META_DATA);
+        if (info == null || info.activityInfo.metaData == null
+                || !info.activityInfo.metaData.getBoolean(Intent.METADATA_DOCK_HOME)) {
+            return null;
+        }
+        return intent.setClassName(info.activityInfo.packageName, info.activityInfo.name);
     }
 
     /**

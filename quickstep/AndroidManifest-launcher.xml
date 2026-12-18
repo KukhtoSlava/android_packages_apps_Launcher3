@@ -54,8 +54,9 @@
             android:taskAffinity=""
             android:exported="false"
             android:enabled="true">
-            <!-- Isoline: no HOME intent filter here. The home screen is Cockpit
-                 (vendor/isoline/apps/Cockpit), merged into this APK. -->
+            <!-- Isoline: no HOME intent filter here. The home screen is a separate
+                 app, IsolineLauncher (vendor/isoline/prebuilt/launcher); this APK only
+                 provides Recents, gestures and the taskbar. -->
             <meta-data
                 android:name="com.android.launcher3.grid.control"
                 android:value="${packageName}.grid_control" />

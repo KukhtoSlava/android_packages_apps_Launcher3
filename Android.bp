@@ -555,8 +555,6 @@ android_app {
     name: "Launcher3QuickStep",
     static_libs: [
         "Launcher3QuickStepLib",
-        // Isoline: the home screen, see vendor/isoline/apps/Cockpit.
-        "IsolineCockpitLib",
     ],
     optimize: {
         proguard_flags_files: [":launcher-proguard-rules"],
