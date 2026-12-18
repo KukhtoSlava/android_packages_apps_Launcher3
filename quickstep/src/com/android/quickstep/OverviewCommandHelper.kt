@@ -18,9 +18,7 @@ package com.android.quickstep
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.annotation.ElapsedRealtimeLong
-import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.PointF
 import android.os.Trace
 import android.util.Log
@@ -36,7 +34,6 @@ import com.android.app.displaylib.PerDisplayRepository
 import com.android.app.tracing.traceSection
 import com.android.internal.jank.Cuj
 import com.android.internal.util.LatencyTracker
-import com.android.launcher3.dagger.ApplicationContext
 import com.android.launcher3.DeviceProfile
 import com.android.launcher3.anim.AnimatorListeners
 import com.android.launcher3.logger.LauncherAtom
@@ -89,7 +86,6 @@ import kotlinx.coroutines.withTimeout
 class OverviewCommandHelper
 @Inject
 constructor(
-    @ApplicationContext private val context: Context,
     private val touchInteractionHandler: Provider<TouchInteractionHandler>,
     private val overviewComponentObserver: OverviewComponentObserver,
     private val dispatcherProvider: DispatcherProvider,
@@ -121,33 +117,6 @@ constructor(
         getContainerInterface(displayId)?.getVisibleRecentsView<RecentsView<*, *>>()
 
     /**
-     * Isoline car mode: while Android car mode is on, every way to Overview (the recents button,
-     * SystemUI, keyboard) opens the car mode recents carousel instead. Overview would animate to
-     * the regular home screen behind the car screen (which is the car dock, not home). Left alone:
-     * Home, the Alt+Tab pair (show and hide belong together; the carousel has no keyboard quick
-     * switch) and other displays than the default one (the car screen is there). True when the
-     * carousel was asked for.
-     */
-    private fun showCarRecentsInCarMode(type: CommandType, displayId: Int): Boolean {
-        if (type == SHOW_ALT_TAB || type == HIDE_ALT_TAB || type == HOME) return false
-        if (displayId != DEFAULT_DISPLAY) return false
-        val uiMode = context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK
-        if (uiMode != Configuration.UI_MODE_TYPE_CAR) return false
-        val intent =
-            Intent(CAR_RECENTS_ACTION)
-                .setPackage(CAR_MODE_PACKAGE)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            // No car mode app (or it refuses): Overview as usual.
-            Log.w(TAG, "car mode recents not available", e)
-            return false
-        }
-        return true
-    }
-
-    /**
      * Adds a command to be executed next, after all pending tasks are completed. Max commands that
      * can be queued is [.MAX_QUEUE_SIZE]. Requests after reaching that limit will be silently
      * dropped.
@@ -162,7 +131,6 @@ constructor(
         displayId: Int = DEFAULT_DISPLAY,
         isLastOfBatch: Boolean = true,
     ): CommandInfo? {
-        if (showCarRecentsInCarMode(type, displayId)) return null
         if (commandQueue.size >= MAX_QUEUE_SIZE) {
             OverviewCommandHelperProtoLogProxy.logCommandQueueFull(type, commandQueue)
             return null
@@ -901,8 +869,6 @@ constructor(
 
     companion object {
         private const val TAG = "OverviewCommandHelper"
-        private const val CAR_MODE_PACKAGE = "org.isoline.carmode"
-        private const val CAR_RECENTS_ACTION = "org.isoline.carmode.RECENTS"
         private const val TRANSITION_NAME = "Transition:toOverview"
 
         /**
